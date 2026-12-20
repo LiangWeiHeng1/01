@@ -292,6 +292,7 @@
     <label for="periodYearSelect">选择年份
       <select id="periodYearSelect"></select>
     </label>
+    <button class="ghost mini" id="btnLoadLatestPeriod" type="button">加载最新数据</button>
     <label for="periodIssueSelect">选择期数
       <select id="periodIssueSelect" disabled>
         <option value="">先选择年份</option>
@@ -905,6 +906,7 @@ const AUTO_HISTORY_STORE_KEY = 'dlxu.history.auto.text.v1';
 let autoHistoryRows = loadHistoryRows(loadAutoHistoryText());
 let historyRows = autoHistoryRows;
 let periodPickerRows = [];
+let periodPickerRowsByYear = new Map();
 let periodPickerLoadToken = 0;
 let periodNextLookupToken = 0;
 
@@ -1176,7 +1178,7 @@ async function fetchHistoryApiPage(page, crypto, year){
   }
 }
 
-async function fetchAllHistoryApiRecords(year){
+async function fetchAllHistoryApiRecords(year, allowEmpty){
   const crypto = await getHistoryCrypto();
   const first = await fetchHistoryApiPage(1, crypto, year);
   if (!first || !Array.isArray(first.data)) throw new Error('历史接口没有返回开奖记录列表。');
@@ -1201,7 +1203,7 @@ async function fetchAllHistoryApiRecords(year){
     seen.add(key);
     unique.push(record);
   });
-  if (!unique.length) throw new Error('历史接口返回了 0 条开奖记录。');
+  if (!unique.length && !allowEmpty) throw new Error('历史接口返回了 0 条开奖记录。');
   if (Number.isFinite(count) && count > unique.length) throw new Error('历史记录分页未读完整，已保留原有数据。');
   return unique;
 }
@@ -1369,6 +1371,7 @@ function initializePeriodPicker(){
   yearSelect.value = String(currentYear);
   yearSelect.addEventListener('change', loadPeriodPickerYear);
   $('#periodIssueSelect').addEventListener('change', calculateSelectedPeriodNextDraw);
+  $('#btnLoadLatestPeriod').addEventListener('click', refreshAllLoadedHistoryData);
   loadPeriodPickerYear();
 }
 
@@ -1376,8 +1379,10 @@ async function loadPeriodPickerYear(){
   const year = Number($('#periodYearSelect').value);
   const issueSelect = $('#periodIssueSelect');
   const pairDisplay = $('#periodPairDisplay');
+  const refreshButton = $('#btnLoadLatestPeriod');
   const requestToken = ++periodPickerLoadToken;
   periodNextLookupToken++;
+  refreshButton.disabled = true;
   issueSelect.disabled = true;
   issueSelect.innerHTML = '<option value="">读取期数中…</option>';
   pairDisplay.innerHTML = '';
@@ -1391,6 +1396,7 @@ async function loadPeriodPickerYear(){
     if (!selectedYearRows.length) throw new Error('没有读取到 ' + year + ' 年开奖记录。');
 
     periodPickerRows = rows;
+    periodPickerRowsByYear.set(year, selectedYearRows);
     const descendingIssues = selectedYearRows.slice().sort(function(a, b){ return Number(b.periodNo) - Number(a.periodNo); });
     issueSelect.innerHTML = '<option value="">请选择期数</option>' + descendingIssues.map(function(row){
       return '<option value="' + esc(historyRowKey(row)) + '">' + year + '年第' + Number(row.periodNo) + '期</option>';
@@ -1402,6 +1408,104 @@ async function loadPeriodPickerYear(){
     issueSelect.innerHTML = '<option value="">暂无可选期数</option>';
     issueSelect.disabled = true;
     showPeriodPickerStatus(err && err.message ? err.message : String(err), 'err');
+  }finally{
+    if (requestToken === periodPickerLoadToken) refreshButton.disabled = false;
+  }
+}
+
+async function refreshAllLoadedHistoryData(){
+  const refreshButton = $('#btnLoadLatestPeriod');
+  const yearSelect = $('#periodYearSelect');
+  const issueSelect = $('#periodIssueSelect');
+  const periodDisplay = $('#periodPairDisplay');
+  const selectedYear = Number(yearSelect.value);
+  const previousAutoRows = autoHistoryRows.slice();
+  const previousPickerCache = new Map(periodPickerRowsByYear);
+  const previousPickerRows = Array.from(previousPickerCache.values()).reduce(function(all, rows){ return all.concat(rows); }, []);
+  const autoYears = new Set(previousAutoRows.map(function(row){ return Number(String(row.date || '').slice(0, 4)); }).filter(function(year){ return Number.isInteger(year) && year >= 1900; }));
+  const pickerYears = new Set(Array.from(previousPickerCache.keys()));
+  const years = Array.from(new Set(Array.from(autoYears).concat(Array.from(pickerYears), [selectedYear]))).filter(function(year){ return Number.isInteger(year) && year >= 1900; }).sort(function(a, b){ return a - b; });
+  if (!years.length) return;
+
+  const requestToken = ++periodPickerLoadToken;
+  periodNextLookupToken++;
+  const yearPickerButton = $('#btnHistoryYearPicker');
+  const clearHistoryButton = $('#btnHistoryAutoClear');
+  [refreshButton, yearSelect, issueSelect, yearPickerButton, clearHistoryButton].forEach(function(button){ button.disabled = true; });
+  showPeriodPickerStatus('正在刷新已加载的 ' + years.join('、') + ' 年数据…', '');
+  if (previousAutoRows.length) showHistoryAutoStatus('正在刷新已保存的历史数据…', '');
+
+  try{
+    const refreshedRecords = [];
+    for (let index = 0; index < years.length; index++){
+      const year = years[index];
+      showPeriodPickerStatus('正在刷新 ' + year + ' 年（' + (index + 1) + '/' + years.length + '）…', '');
+      const records = await fetchAllHistoryApiRecords(year, true);
+      if (requestToken !== periodPickerLoadToken) return;
+      const matching = records.filter(function(record){ return getHistoryApiRecordYear(record) === year; });
+      const hadSavedRows = previousAutoRows.some(function(row){ return Number(String(row.date || '').slice(0, 4)) === year; });
+      const hadPickerRows = previousPickerRows.some(function(row){ return Number(String(row.date || '').slice(0, 4)) === year; });
+      if (!matching.length && (hadSavedRows || hadPickerRows)) throw new Error(year + ' 年接口未返回已有记录，原数据已保留。');
+      refreshedRecords.push.apply(refreshedRecords, matching);
+    }
+
+    const refreshedRows = refreshedRecords.length
+      ? parseHistoryText(historyApiRecordsToText(refreshedRecords))
+      : [];
+    if (refreshedRows.length !== refreshedRecords.length) throw new Error('刷新后的开奖记录数量不完整，原数据已保留。');
+
+    let savedAutoRows = previousAutoRows;
+    let storageSaved = true;
+    if (previousAutoRows.length){
+      savedAutoRows = refreshedRows.filter(function(row){ return autoYears.has(Number(String(row.date || '').slice(0, 4))); });
+      if (!savedAutoRows.length) throw new Error('没有取回已保存的历史记录，原数据已保留。');
+      storageSaved = saveAutoHistoryText(historyRowsToText(savedAutoRows));
+      autoHistoryRows = savedAutoRows;
+      historyRows = savedAutoRows;
+      render();
+    }
+
+    const refreshedPickerCache = new Map();
+    years.forEach(function(year){
+      const yearRows = refreshedRows.filter(function(row){ return Number(String(row.date || '').slice(0, 4)) === year; });
+      if (yearRows.length) refreshedPickerCache.set(year, yearRows);
+    });
+    periodPickerRowsByYear = refreshedPickerCache;
+    const selectedYearRows = refreshedPickerCache.get(selectedYear) || [];
+    periodPickerRows = selectedYearRows;
+    if (selectedYearRows.length){
+      const descendingIssues = selectedYearRows.slice().sort(function(a, b){ return Number(b.periodNo) - Number(a.periodNo); });
+      issueSelect.innerHTML = '<option value="">请选择期数</option>' + descendingIssues.map(function(row){
+        return '<option value="' + esc(historyRowKey(row)) + '">' + selectedYear + '年第' + Number(row.periodNo) + '期</option>';
+      }).join('');
+      issueSelect.disabled = false;
+      issueSelect.value = historyRowKey(descendingIssues[0]);
+      await calculateSelectedPeriodNextDraw();
+      if (requestToken !== periodPickerLoadToken) return;
+      showPeriodPickerStatus('已刷新 ' + years.join('、') + ' 年数据，共 ' + refreshedRows.length + ' 期；当前显示 ' + selectedYear + ' 年最新可用记录。', '');
+    } else {
+      issueSelect.innerHTML = '<option value="">暂无可选期数</option>';
+      issueSelect.disabled = true;
+      periodDisplay.innerHTML = '';
+      showPeriodPickerStatus('已刷新 ' + years.join('、') + ' 年数据；' + selectedYear + ' 年目前暂无开奖记录。', '');
+    }
+
+    if (previousAutoRows.length){
+      const storageNote = storageSaved ? ' · 已保存' : ' · 当前页面可用';
+      showHistoryAutoStatus('已刷新已保存年份 ' + Array.from(autoYears).join('、') + '，共 ' + savedAutoRows.length + ' 期' + storageNote, storageSaved ? 'ok' : 'warn');
+    }
+  }catch(err){
+    if (requestToken !== periodPickerLoadToken) return;
+    showPeriodPickerStatus((err && err.message ? err.message : String(err)) + ' 原有数据未替换。', 'err');
+    if (previousAutoRows.length) showHistoryAutoStatus('刷新失败，原有历史记录已保留。', 'err');
+  }finally{
+    if (requestToken === periodPickerLoadToken){
+      refreshButton.disabled = false;
+      yearSelect.disabled = false;
+      issueSelect.disabled = !periodPickerRows.length;
+      yearPickerButton.disabled = false;
+      clearHistoryButton.disabled = false;
+    }
   }
 }
 
