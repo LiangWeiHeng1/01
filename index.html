@@ -103,7 +103,7 @@
 
     /* ---------- 表格 ---------- */
     table{border-collapse:collapse;width:100%;font-size:13px;}
-    table.detail{min-width:1120px;}
+     table.detail{min-width:1220px;}
     .table-wrap{overflow:auto;}
     thead th{position:sticky;top:0;background:#eef1f5;color:#44505e;font-weight:600;z-index:2;border-bottom:1px solid #dde3ea;white-space:nowrap;}
     thead th.th-expr{text-align:left;}
@@ -131,7 +131,20 @@
     .stat-line:last-child{border-bottom:none;}
     .stat-line .lb{color:var(--accent);font-weight:700;margin-right:6px;}
     .stat-line .cnt{color:#98a1ad;font-size:12.5px;margin-left:6px;}
-    .empty{color:#9aa3af;padding:6px 0;}
+     .empty{color:#9aa3af;padding:6px 0;}
+
+     /* ---------- 历史错期记录 ---------- */
+     .history-status{font-size:12.5px;color:var(--muted);line-height:1.6;margin-bottom:10px;}
+     .history-status.ok{color:#0b7a4b;}
+     .history-status.warn{color:#b26a00;}
+     .history-status.err{color:var(--danger);}
+     .history-error-list{border:1px solid #e6eaef;border-radius:8px;overflow:hidden;background:#fafbfd;}
+     .history-error-item{display:grid;grid-template-columns:1fr auto;gap:4px 12px;padding:9px 11px;border-bottom:1px solid #e8ecf1;font-size:13px;}
+     .history-error-item:last-child{border-bottom:0;}
+     .history-error-item .period{font-weight:700;color:#c62828;}
+     .history-error-item .detail{grid-column:1 / -1;color:#5a6672;font-size:12px;}
+     .history-error-empty{padding:16px 10px;text-align:center;color:#0b7a4b;}
+     .history-modal{width:min(860px,100%);}
 
     /* ---------- 弹窗 ---------- */
     .overlay{position:fixed;inset:0;background:rgba(17,24,39,.45);display:flex;align-items:center;justify-content:center;padding:18px;z-index:50;}
@@ -185,7 +198,7 @@
       table.detail td.c-sub{grid-area:sub;text-align:right;color:#7b8794;font-size:12px;}
       table.detail td.c-res{grid-area:res;text-align:right;white-space:nowrap;}
       table.detail td.c-res .res-pair{display:block;margin:0;}
-      table.detail td.c-ops{grid-area:ops;display:flex;justify-content:flex-end;gap:6px;margin-top:6px;}
+       table.detail td.c-ops{grid-area:ops;display:flex;justify-content:flex-end;gap:6px;margin-top:6px;flex-wrap:wrap;}
       table.detail td.c-ops button{min-height:32px;padding:4px 12px;font-size:13px;margin:0;}
       table.detail td.c-total::before{content:attr(data-label) " ";color:#a7b0bc;}
       table.detail td.c-sub::before{content:attr(data-label) " ";color:#a7b0bc;}
@@ -256,7 +269,10 @@
   <section class="card">
     <div class="card-head">
       <h2>逐条</h2>
-      <span class="hint" id="formulaCount"></span>
+      <div class="tools">
+        <span class="hint" id="formulaCount"></span>
+        <button class="ghost mini" id="btnHistorySync" type="button">读取历史</button>
+      </div>
     </div>
 
     <div class="quick">
@@ -289,7 +305,7 @@
             <th style="width:70px">原始和</th>
             <th style="width:62px">减法</th>
             <th style="width:110px">结果</th>
-            <th style="width:150px">操作</th>
+            <th style="width:240px">操作</th>
           </tr>
         </thead>
         <tbody id="detailBody"></tbody>
@@ -340,6 +356,25 @@
       <span class="spacer"></span>
       <button class="ghost" id="btnCancel" type="button">取消</button>
       <button id="btnSave" type="button">保存</button>
+    </div>
+  </div>
+</div>
+
+<div class="overlay hidden" id="historyOverlay">
+  <div class="modal history-modal" role="dialog" aria-modal="true" aria-labelledby="historyTitle">
+    <div class="card-head">
+      <h3 id="historyTitle">公式错期记录</h3>
+      <div class="tools">
+        <button class="ghost mini" id="historyOpen" type="button">打开历史地址</button>
+        <button class="ghost mini" id="historyRefresh" type="button">刷新</button>
+      </div>
+    </div>
+    <div class="history-status" id="historyStatus">点击「刷新」读取历史开奖数据。</div>
+    <div class="history-error-list" id="historyErrorList"></div>
+    <div class="modal-foot">
+      <span class="hint">按当前期计算结果预测下一期特码，错期会列在这里。</span>
+      <span class="spacer"></span>
+      <button class="ghost" id="historyClose" type="button">关闭</button>
     </div>
   </div>
 </div>
@@ -772,6 +807,24 @@ let formulas = loadFormulas();
 let editIndex = -1;
 let editExpr = [];
 let quickTimer = 0;
+const HISTORY_URL = 'https://yybbff4906.4906gg.app:8450/history?type=1';
+let historyRows = null;
+let historyFetchPromise = null;
+let historyFormulaIndex = -1;
+
+/* 历史接口的五行字段缺失时，用站点常见的号码对照补齐；生肖优先使用接口返回值。 */
+const HISTORY_WX_BY_NUM = {};
+[['金',[4,5,12,13,26,27,34,35,42,43]],
+ ['木',[8,9,16,17,24,25,38,39,46,47]],
+ ['水',[1,14,15,22,23,30,31,44,45]],
+ ['火',[2,3,10,11,18,19,32,33,40,41,48,49]],
+ ['土',[6,7,20,21,28,29,36,37]]].forEach(function(group){
+  group[1].forEach(function(n){ HISTORY_WX_BY_NUM[n] = group[0]; });
+  });
+const HISTORY_SX_BY_NUM = {};
+['马','蛇','龙','兔','虎','牛','鼠','猪','狗','鸡','猴','羊'].forEach(function(sx, i){
+  for (let n = i + 1; n <= 49; n += 12) HISTORY_SX_BY_NUM[n] = sx;
+});
 
 /* ---------- 小工具 ---------- */
 function debounce(fn, ms){
@@ -798,6 +851,204 @@ function subText(f){
 
 function pad2(n){
   return String(n).length < 2 ? '0' + n : String(n);
+}
+
+/* ---------- 历史开奖读取 / 错期计算 ---------- */
+function pickField(obj, keys){
+  if (!obj || typeof obj !== 'object') return null;
+  for (let i = 0; i < keys.length; i++){
+    if (obj[keys[i]] !== undefined && obj[keys[i]] !== null && obj[keys[i]] !== '') return obj[keys[i]];
+  }
+  return null;
+}
+
+function listField(value, kind){
+  if (value === undefined || value === null) return [];
+  if (Array.isArray(value)){
+    return value.reduce(function(out, item){ return out.concat(listField(item, kind)); }, []);
+  }
+  if (typeof value === 'object'){
+    const v = pickField(value, kind === 'num'
+      ? ['num','number','code','value','号码']
+      : kind === 'sx' ? ['sx','zodiac','animal','shengxiao','生肖','肖']
+      : ['wx','wuxing','element','五行']);
+    return v === null ? [] : listField(v, kind);
+  }
+  const text = String(value);
+  if (kind === 'num'){
+    return (text.match(/\d{1,2}/g) || []).map(function(n){ return Number(n); })
+      .filter(function(n){ return n >= 1 && n <= 49; });
+  }
+  if (kind === 'sx') return text.match(/[鼠牛虎兔龙蛇马羊猴鸡狗猪]/g) || [];
+  return text.match(/[金木水火土]/g) || [];
+}
+
+function historyPeriod(record, index){
+  const value = pickField(record, ['period','expect','issue','qi','periodNo','periods','drawNo','期号','期数']);
+  return value === null ? String(index + 1) : String(value);
+}
+
+function historyCodes(record){
+  const itemList = pickField(record, ['items','balls','numbersList','开奖详情','号码详情']);
+  if (Array.isArray(itemList)){
+    const nums = listField(itemList, 'num');
+    if (nums.length >= 7) return nums.slice(0, 7);
+  }
+  const value = pickField(record, ['openCode','open_code','codes','code','numbers','result','openResult','开奖结果','开奖号码','open']);
+  return listField(value, 'num').slice(0, 7);
+}
+
+function historyItems(record){
+  const codes = historyCodes(record);
+  if (codes.length < 7) return null;
+
+  const itemList = pickField(record, ['items','balls','numbersList','开奖详情','号码详情']);
+  let sx = listField(pickField(record, ['zodiac','zodiacs','animals','shengxiao','sx','生肖','肖']), 'sx');
+  let wx = listField(pickField(record, ['wuxing','elements','wx','五行']), 'wx');
+  if (Array.isArray(itemList)){
+    sx = sx.length ? sx : listField(itemList, 'sx');
+    wx = wx.length ? wx : listField(itemList, 'wx');
+  }
+
+  return codes.map(function(num, i){
+    return { num:num, sx:sx[i] || HISTORY_SX_BY_NUM[num] || '', wx:wx[i] || HISTORY_WX_BY_NUM[num] || '' };
+  });
+}
+
+function findHistoryRecords(payload){
+  if (Array.isArray(payload)) return payload;
+  if (!payload || typeof payload !== 'object') return [];
+  const keys = ['data','list','history','records','rows','result','items','开奖历史','历史'];
+  for (let i = 0; i < keys.length; i++){
+    if (payload[keys[i]] !== undefined){
+      const found = findHistoryRecords(payload[keys[i]]);
+      if (found.length) return found;
+    }
+  }
+  return [];
+}
+
+function parseHistoryResponse(text){
+  const raw = String(text || '').trim();
+  try { return JSON.parse(raw); } catch (e) {}
+  const scripts = raw.match(/<script[^>]*>([\s\S]*?)<\/script>/gi) || [];
+  for (let i = 0; i < scripts.length; i++){
+    const body = scripts[i].replace(/^<script[^>]*>/i, '').replace(/<\/script>$/i, '').trim();
+    try {
+      const parsed = JSON.parse(body);
+      if (findHistoryRecords(parsed).length) return parsed;
+    } catch (e) {}
+  }
+  if (/安全验证|Security|slider|challenge/i.test(raw)){
+    throw new Error('历史接口返回安全验证，请先在浏览器打开历史地址完成验证后再刷新。');
+  }
+  throw new Error('历史接口不是可识别的 JSON 数据。');
+}
+
+function historySortKey(period){
+  const m = String(period).match(/\d+/g);
+  return m && m.length ? Number(m[m.length - 1]) : Number.MAX_SAFE_INTEGER;
+}
+
+function normalizeHistory(payload){
+  return findHistoryRecords(payload).map(function(record, index){
+    const items = historyItems(record);
+    if (!items) return null;
+    return { period:historyPeriod(record, index), items:items, raw:record };
+  }).filter(Boolean).sort(function(a, b){
+    return historySortKey(a.period) - historySortKey(b.period);
+  });
+}
+
+function loadHistory(force){
+  if (!force && historyRows) return Promise.resolve(historyRows);
+  if (!force && historyFetchPromise) return historyFetchPromise;
+  historyFetchPromise = fetch(HISTORY_URL, {
+    method:'GET', cache:'no-store', mode:'cors', credentials:'include',
+    headers:{ 'Accept':'application/json,text/plain,*/*' }
+  }).then(function(res){
+    if (!res.ok) throw new Error('历史接口 HTTP ' + res.status);
+    return res.text();
+  }).then(function(text){
+    const rows = normalizeHistory(parseHistoryResponse(text));
+    if (!rows.length) throw new Error('历史接口没有解析到完整的 7 个号码记录。');
+    historyRows = rows;
+    return rows;
+  }).catch(function(err){
+    historyFetchPromise = null;
+    if (err && err.name === 'TypeError'){
+      throw new Error('读取历史失败：浏览器拦截了跨域请求，请先直接打开历史地址完成验证，或把页面放到同域站点运行。');
+    }
+    throw err;
+  });
+  return historyFetchPromise;
+}
+
+function calculateHistoryErrors(formula, rows){
+  const errors = [];
+  let checked = 0;
+  let skipped = 0;
+  for (let i = 0; i < rows.length - 1; i++){
+    const source = rows[i];
+    const target = rows[i + 1];
+    const ctx = buildContext(source.items, source.period + '期');
+    const result = ctx ? computeFormula(formula, ctx) : null;
+    if (!result || !result.out || !target.items[6]){ skipped++; continue; }
+    const predicted = result.out.values.map(Number);
+    const actual = Number(target.items[6].num);
+    checked++;
+    if (predicted.indexOf(actual) < 0){
+      errors.push({
+        source:source.period,
+        target:target.period,
+        predicted:predicted,
+        actual:actual
+      });
+    }
+  }
+  return { checked:checked, skipped:skipped, errors:errors };
+}
+
+function showHistoryStatus(text, cls){
+  const el = $('#historyStatus');
+  el.className = 'history-status' + (cls ? ' ' + cls : '');
+  el.textContent = text;
+}
+
+function renderHistoryErrors(index, rows){
+  const formula = formulas[index];
+  if (!formula) return;
+  $('#historyTitle').textContent = '「' + formula.name + '」错期记录';
+  const result = calculateHistoryErrors(formula, rows);
+  showHistoryStatus('已读取 ' + rows.length + ' 期 · 已检查 ' + result.checked + ' 期 · 错 ' + result.errors.length + ' 期' +
+    (result.skipped ? ' · 跳过 ' + result.skipped + ' 期（数据不完整）' : ''), result.errors.length ? 'warn' : 'ok');
+
+  const box = $('#historyErrorList');
+  if (!result.errors.length){
+    box.innerHTML = '<div class="history-error-empty">✓ 暂未发现错期</div>';
+    return;
+  }
+  box.innerHTML = result.errors.map(function(item){
+    return '<div class="history-error-item">' +
+      '<span class="period">第 ' + esc(item.target) + ' 期</span>' +
+      '<span>实际特码：<b>' + pad2(item.actual) + '</b></span>' +
+      '<span class="detail">由第 ' + esc(item.source) + ' 期计算 · 公式结果：' + esc(item.predicted.join(' / ')) + '</span>' +
+      '</div>';
+  }).join('');
+}
+
+function openHistory(index, force){
+  if (index < 0 || !formulas[index]) return;
+  historyFormulaIndex = index;
+  $('#historyOverlay').classList.remove('hidden');
+  $('#historyErrorList').innerHTML = '<div class="empty">正在读取历史开奖数据…</div>';
+  showHistoryStatus('正在读取：' + HISTORY_URL, '');
+  loadHistory(!!force).then(function(rows){
+    renderHistoryErrors(historyFormulaIndex, rows);
+  }).catch(function(err){
+    $('#historyErrorList').innerHTML = '<div class="empty">' + esc(err.message || String(err)) + '</div>';
+    showHistoryStatus('读取失败', 'err');
+  });
 }
 
 /* ---------- 渲染：状态 / 识别结果 ---------- */
@@ -881,6 +1132,7 @@ function renderDetail(computed){
       '<td class="c-ops">' +
         '<button class="ghost mini" type="button" data-act="edit" data-i="' + i + '">编辑</button>' +
         '<button class="ghost mini" type="button" data-act="dup" data-i="' + i + '">复制</button>' +
+        '<button class="ghost mini" type="button" data-act="history" data-i="' + i + '">错期记录</button>' +
         '<button class="danger mini" type="button" data-act="del" data-i="' + i + '">删除</button>' +
       '</td>' +
     '</tr>';
@@ -957,6 +1209,8 @@ $('#detailBody').addEventListener('click', function(e){
   const act = btn.dataset.act;
 
   if (act === 'edit'){ openEditor(i); return; }
+
+  if (act === 'history'){ openHistory(i, false); return; }
 
   if (act === 'dup'){
     const copy = clone(formulas[i]);
@@ -1251,6 +1505,27 @@ $('#btnClear').addEventListener('click', function(){
   $('#inputData').value = '';
   render();
   $('#inputData').focus();
+});
+
+$('#btnHistorySync').addEventListener('click', function(){
+  if (!formulas.length) return;
+  openHistory(0, true);
+});
+
+$('#historyRefresh').addEventListener('click', function(){
+  if (historyFormulaIndex >= 0) openHistory(historyFormulaIndex, true);
+});
+
+$('#historyOpen').addEventListener('click', function(){
+  window.open(HISTORY_URL, '_blank', 'noopener,noreferrer');
+});
+
+$('#historyClose').addEventListener('click', function(){
+  $('#historyOverlay').classList.add('hidden');
+});
+
+$('#historyOverlay').addEventListener('click', function(e){
+  if (e.target === $('#historyOverlay')) $('#historyOverlay').classList.add('hidden');
 });
 
 /* ---------- 自动计算 ---------- */
