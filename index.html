@@ -70,10 +70,13 @@
     .history-year-option input{width:16px;height:16px;margin:0;accent-color:var(--accent);}
     .history-year-modal{width:min(520px,100%);}
     .period-picker-panel{width:100%;margin:0 0 16px;padding:12px;background:#fff;border:1px solid var(--line);border-radius:12px;box-shadow:0 1px 2px rgba(16,24,40,.04);}
-    .period-picker-controls{display:flex;align-items:flex-end;gap:10px;flex-wrap:wrap;margin-bottom:10px;}
-    .period-picker-controls label{display:flex;flex-direction:column;gap:4px;min-width:150px;color:#5a6672;font-size:12.5px;}
+    .period-picker-controls{display:grid;grid-template-columns:minmax(140px,180px) auto minmax(180px,220px);align-items:end;gap:10px;margin-bottom:10px;}
+    .period-picker-controls label{display:flex;flex-direction:column;gap:4px;min-width:0;color:#5a6672;font-size:12.5px;}
     .period-picker-controls select{height:36px;}
-    .period-picker-status{font-size:12.5px;color:var(--muted);padding-bottom:7px;}
+    .period-issue-fields{display:flex;flex-direction:column;gap:6px;min-width:0;width:100%;}
+    .period-issue-fields label{flex:0 0 auto;}
+    .period-issue-fields input{height:36px;}
+    .period-picker-status{grid-column:1/-1;font-size:12.5px;color:var(--muted);}
     .period-picker-status.err{color:var(--danger);}
     .period-pair-display{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;}
     .period-pair-display:empty{display:none;}
@@ -275,9 +278,10 @@
         height: 220px;              /* 手机更紧凑 */
       }
       .period-picker-panel{padding:10px;border-radius:10px;margin-bottom:12px;}
-      .period-picker-controls{gap:8px;}
-      .period-picker-controls label{flex:1 1 125px;min-width:0;}
-      .period-picker-status{flex:1 1 100%;padding-bottom:0;}
+      .period-picker-controls{grid-template-columns:minmax(0,1fr) auto;gap:8px;}
+      .period-picker-controls > label[for="periodYearSelect"]{grid-column:1;}
+      .period-picker-controls > #btnLoadLatestPeriod{grid-column:2;}
+      .period-issue-fields{grid-column:1/-1;}
       .period-pair-display{grid-template-columns:1fr;}
       .period-draw-numbers{gap:3px;}
       .period-draw-number{padding:4px 1px;}
@@ -293,11 +297,16 @@
       <select id="periodYearSelect"></select>
     </label>
     <button class="ghost mini" id="btnLoadLatestPeriod" type="button">加载最新数据</button>
-    <label for="periodIssueSelect">选择期数
-      <select id="periodIssueSelect" disabled>
-        <option value="">先选择年份</option>
-      </select>
-    </label>
+    <div class="period-issue-fields">
+      <label for="periodIssueSelect">选择期数
+        <select id="periodIssueSelect" disabled>
+          <option value="">先选择年份</option>
+        </select>
+      </label>
+      <label for="periodIssueNumber">输入期数
+        <input id="periodIssueNumber" type="number" min="1" step="1" inputmode="numeric" placeholder="输入期号" disabled>
+      </label>
+    </div>
     <span class="period-picker-status" id="periodPickerStatus" aria-live="polite"></span>
   </div>
   <div class="period-pair-display" id="periodPairDisplay" aria-live="polite"></div>
@@ -1371,6 +1380,13 @@ function initializePeriodPicker(){
   yearSelect.value = String(currentYear);
   yearSelect.addEventListener('change', loadPeriodPickerYear);
   $('#periodIssueSelect').addEventListener('change', calculateSelectedPeriodNextDraw);
+  $('#periodIssueNumber').addEventListener('change', selectPeriodByNumber);
+  $('#periodIssueNumber').addEventListener('keydown', function(event){
+    if (event.key === 'Enter'){
+      event.preventDefault();
+      selectPeriodByNumber();
+    }
+  });
   $('#btnLoadLatestPeriod').addEventListener('click', refreshAllLoadedHistoryData);
   loadPeriodPickerYear();
 }
@@ -1378,12 +1394,16 @@ function initializePeriodPicker(){
 async function loadPeriodPickerYear(){
   const year = Number($('#periodYearSelect').value);
   const issueSelect = $('#periodIssueSelect');
+  const issueNumberInput = $('#periodIssueNumber');
   const pairDisplay = $('#periodPairDisplay');
   const refreshButton = $('#btnLoadLatestPeriod');
   const requestToken = ++periodPickerLoadToken;
   periodNextLookupToken++;
   refreshButton.disabled = true;
   issueSelect.disabled = true;
+  issueNumberInput.disabled = true;
+  issueNumberInput.value = '';
+  periodPickerRows = [];
   issueSelect.innerHTML = '<option value="">读取期数中…</option>';
   pairDisplay.innerHTML = '';
   showPeriodPickerStatus('正在读取 ' + year + ' 年开奖记录…', '');
@@ -1402,11 +1422,13 @@ async function loadPeriodPickerYear(){
       return '<option value="' + esc(historyRowKey(row)) + '">' + year + '年第' + Number(row.periodNo) + '期</option>';
     }).join('');
     issueSelect.disabled = false;
+    issueNumberInput.disabled = false;
     showPeriodPickerStatus('已读取 ' + year + ' 年，共 ' + selectedYearRows.length + ' 期。选择期数后自动计算下一期。', '');
   }catch(err){
     if (requestToken !== periodPickerLoadToken) return;
     issueSelect.innerHTML = '<option value="">暂无可选期数</option>';
     issueSelect.disabled = true;
+    issueNumberInput.disabled = true;
     showPeriodPickerStatus(err && err.message ? err.message : String(err), 'err');
   }finally{
     if (requestToken === periodPickerLoadToken) refreshButton.disabled = false;
@@ -1417,6 +1439,7 @@ async function refreshAllLoadedHistoryData(){
   const refreshButton = $('#btnLoadLatestPeriod');
   const yearSelect = $('#periodYearSelect');
   const issueSelect = $('#periodIssueSelect');
+  const issueNumberInput = $('#periodIssueNumber');
   const periodDisplay = $('#periodPairDisplay');
   const selectedYear = Number(yearSelect.value);
   const previousAutoRows = autoHistoryRows.slice();
@@ -1431,7 +1454,7 @@ async function refreshAllLoadedHistoryData(){
   periodNextLookupToken++;
   const yearPickerButton = $('#btnHistoryYearPicker');
   const clearHistoryButton = $('#btnHistoryAutoClear');
-  [refreshButton, yearSelect, issueSelect, yearPickerButton, clearHistoryButton].forEach(function(button){ button.disabled = true; });
+  [refreshButton, yearSelect, issueSelect, issueNumberInput, yearPickerButton, clearHistoryButton].forEach(function(button){ button.disabled = true; });
   showPeriodPickerStatus('正在刷新已加载的 ' + years.join('、') + ' 年数据…', '');
   if (previousAutoRows.length) showHistoryAutoStatus('正在刷新已保存的历史数据…', '');
 
@@ -1479,6 +1502,7 @@ async function refreshAllLoadedHistoryData(){
         return '<option value="' + esc(historyRowKey(row)) + '">' + selectedYear + '年第' + Number(row.periodNo) + '期</option>';
       }).join('');
       issueSelect.disabled = false;
+      issueNumberInput.disabled = false;
       issueSelect.value = historyRowKey(descendingIssues[0]);
       await calculateSelectedPeriodNextDraw();
       if (requestToken !== periodPickerLoadToken) return;
@@ -1486,6 +1510,8 @@ async function refreshAllLoadedHistoryData(){
     } else {
       issueSelect.innerHTML = '<option value="">暂无可选期数</option>';
       issueSelect.disabled = true;
+      issueNumberInput.disabled = true;
+      issueNumberInput.value = '';
       periodDisplay.innerHTML = '';
       showPeriodPickerStatus('已刷新 ' + years.join('、') + ' 年数据；' + selectedYear + ' 年目前暂无开奖记录。', '');
     }
@@ -1503,6 +1529,7 @@ async function refreshAllLoadedHistoryData(){
       refreshButton.disabled = false;
       yearSelect.disabled = false;
       issueSelect.disabled = !periodPickerRows.length;
+      issueNumberInput.disabled = !periodPickerRows.length;
       yearPickerButton.disabled = false;
       clearHistoryButton.disabled = false;
     }
@@ -1520,15 +1547,50 @@ function renderPeriodDrawCard(row, label){
   return '<article class="period-draw-card"><div class="period-draw-head"><strong>' + esc(label) + ' · ' + esc(periodLabel) + '</strong><time>' + esc(row.date || '') + '</time></div><div class="period-draw-numbers">' + numberHtml + '</div></article>';
 }
 
+function selectPeriodByNumber(){
+  const year = Number($('#periodYearSelect').value);
+  const input = $('#periodIssueNumber');
+  const rawValue = String(input.value || '').trim();
+  if (!rawValue) return;
+
+  const periodNo = Number(rawValue);
+  if (!Number.isInteger(periodNo) || periodNo < 1){
+    showPeriodPickerStatus('请输入有效的正整数期号。', 'err');
+    return;
+  }
+
+  const selectedYearRows = periodPickerRowsByYear.get(year) || [];
+  const row = selectedYearRows.find(function(item){
+    return Number(item.periodNo) === periodNo && Number(String(item.date || '').slice(0, 4)) === year;
+  });
+  if (!row){
+    periodNextLookupToken++;
+    $('#periodIssueSelect').value = '';
+    $('#periodPairDisplay').innerHTML = '';
+    showPeriodPickerStatus(year + '年没有第' + periodNo + '期记录。', 'err');
+    return;
+  }
+
+  $('#periodIssueSelect').value = historyRowKey(row);
+  calculateSelectedPeriodNextDraw();
+}
+
 async function calculateSelectedPeriodNextDraw(){
   const issueSelect = $('#periodIssueSelect');
   const selectedKey = issueSelect.value;
   const lookupToken = ++periodNextLookupToken;
-  const sourceIndex = periodPickerRows.findIndex(function(row){ return historyRowKey(row) === selectedKey; });
-  if (sourceIndex < 0) return;
+  const selectedYear = Number($('#periodYearSelect').value);
+  const sourceRows = periodPickerRowsByYear.get(selectedYear) || [];
+  const sourceIndex = sourceRows.findIndex(function(row){ return historyRowKey(row) === selectedKey; });
+  if (sourceIndex < 0){
+    $('#periodIssueNumber').value = '';
+    $('#periodPairDisplay').innerHTML = '';
+    return;
+  }
 
-  const source = periodPickerRows[sourceIndex];
-  const candidate = periodPickerRows[sourceIndex + 1];
+  const source = sourceRows[sourceIndex];
+  $('#periodIssueNumber').value = String(source.periodNo);
+  const candidate = sourceRows[sourceIndex + 1];
   const target = candidate && areHistoryRowsConsecutive(source, candidate) ? candidate : null;
   $('#inputData').value = historyRowsToText([source]);
   render();
